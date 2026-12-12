@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Ppe.Api.Auth;
 using Ppe.Api.Middleware;
+using Ppe.Api.Security;
 
 namespace Ppe.Api.Controllers;
 
@@ -33,11 +34,11 @@ public sealed class AuthController(AuthService auth) : ControllerBase
         return Ok(Envelope.Ok(data));
     }
 
-    [Authorize]
+    [Authorize(Policy = Policies.View)]
     [HttpGet("me")]
     public IActionResult Me() => Ok(Envelope.Ok(auth.Me(User)));
 
-    [Authorize]
+    [Authorize(Policy = Policies.View)]
     [HttpPost("hub-connection-token")]
     public IActionResult HubToken() => Ok(Envelope.Ok(new { accessToken = auth.HubToken(User) }));
 }

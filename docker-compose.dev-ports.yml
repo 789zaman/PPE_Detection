@@ -1,0 +1,15 @@
+# Local development ONLY (hybrid mode: backend / worker run on the host).
+# Publishes the datastores and NATS on 127.0.0.1 so host processes can reach them.
+# Never use this file on a shared or production host (VAPT F-2 / F-5).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev-ports.yml up -d postgres redis nats
+services:
+  postgres:
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    networks: [ppe-data, ppe-edge]
+  redis:
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    networks: [ppe-data, ppe-edge]
+  nats:
+    ports: ["127.0.0.1:${NATS_PORT:-4222}:4222"]
+    networks: [ppe-bus, ppe-edge]

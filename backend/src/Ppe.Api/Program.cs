@@ -10,6 +10,7 @@ using Ppe.Api.Auth;
 using Ppe.Api.Hubs;
 using Ppe.Api.Middleware;
 using Ppe.Api.Realtime;
+using Ppe.Api.Security;
 using Ppe.Application;
 using Ppe.Infrastructure.Nats;
 using Ppe.Infrastructure.Persistence;
@@ -17,6 +18,7 @@ using Ppe.Infrastructure.Services;
 using Ppe.Infrastructure.Streaming;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.ConfigureKestrel(o => o.AddServerHeader = false); // VAPT N-2
 
 builder.Logging.ClearProviders();
 builder.Logging.AddJsonConsole(o =>
@@ -33,7 +35,6 @@ builder.Services.AddSignalR();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddOpenApi();
 
-var jwtKey = builder.Configuration["Jwt:Key"] ?? "dev-only-change-me-please-use-32-chars!";
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(o =>
     {
@@ -42,9 +43,15 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateIssuer = true,
             ValidateAudience = true,
             ValidateIssuerSigningKey = true,
+            ValidateLifetime = true,
+            RequireExpirationTime = true,
+            ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+            ClockSkew = TimeSpan.FromMinutes(1),
             ValidIssuer = builder.Configuration["Jwt:Issuer"] ?? "ppe",
             ValidAudience = builder.Configuration["Jwt:Audience"] ?? "ppe",
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
+            // VAPT F-3: no source fallback (validated again at startup, below).
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(
+                SecretPolicy.Require(builder.Configuration, "Jwt:Key", "JWT_KEY")))
         };
         o.Events = new JwtBearerEvents
         {
@@ -58,32 +65,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 
-builder.Services.AddAuthorization(o =>
-{
-    o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
-    o.AddPolicy("Manage", p => p.RequireAssertion(ctx =>
-        ctx.User.IsInRole("Super_Admin") || ctx.User.IsInRole("Administrator") || ctx.User.IsInRole("Supervisor")));
-    o.AddPolicy("Review", p => p.RequireAssertion(ctx =>
-        ctx.User.IsInRole("Super_Admin") || ctx.User.IsInRole("Administrator") || ctx.User.IsInRole("Supervisor") || ctx.User.IsInRole("Reviewer")));
-    o.AddPolicy("SuperAdmin", p => p.RequireRole("Super_Admin"));
-});
+builder.Services.AddAuthorization(Policies.Configure);
 
-var origins = (builder.Configuration["Cors:Origins"] ?? "http://localhost:4200")
-    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+// VAPT F-13: CORS is pinned to the configured origins in every environment.
+// No reflected/loopback-any origins and no wildcard with credentials.
 builder.Services.AddCors(o => o.AddPolicy("ui", p =>
 {
-    if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
-        p.SetIsOriginAllowed(origin =>
-            {
-                if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
-                    return false;
-                return uri.IsLoopback;
-            })
-            .AllowAnyHeader()
-            .AllowAnyMethod()
-            .AllowCredentials();
-    else
-        p.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+    var origins = (builder.Configuration["Cors:Origins"] ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Where(origin => origin != "*")
+        .ToArray();
+    p.WithOrigins(origins)
+        .WithHeaders("Authorization", "Content-Type", "X-Correlation-ID", "X-Requested-With", "X-SignalR-User-Agent")
+        .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+        .WithExposedHeaders("Content-Disposition", "X-Correlation-ID")
+        .AllowCredentials();
 }));
 
 var provider = builder.Configuration["Database:Provider"] ?? "Postgres";
@@ -117,6 +113,10 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
+// VAPT F-3 / F-4: refuse to start without strong, uncommitted secrets.
+SecretPolicy.Require(app.Configuration, "Jwt:Key", "JWT_KEY");
+SecretPolicy.Require(app.Configuration, "Internal:Token", "INTERNAL_TOKEN");
+
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -124,11 +124,14 @@ using (var scope = app.Services.CreateScope())
     await DbInitializer.InitializeAsync(db, app.Configuration, log);
 }
 
+app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseMiddleware<InternalPortMiddleware>();
 app.UseMiddleware<CorrelationMiddleware>();
 app.UseMiddleware<ErrorMiddleware>();
-if (!app.Environment.IsEnvironment("Testing"))
+// VAPT F-13: the OpenAPI document is only served in Development, and never anonymously.
+if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi().AllowAnonymous();
+    app.MapOpenApi().RequireAuthorization(Policies.Manage);
 }
 app.UseCors("ui");
 app.UseAuthentication();
@@ -142,6 +145,7 @@ app.UseStaticFiles(new StaticFileOptions
     FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(
         Directory.CreateDirectory(Path.Combine(mediaRoot, "snapshots")).FullName)
 });
+// Snapshot files are covered by the fallback (View) policy: anonymous requests get 401.
 app.UseStaticFiles(new StaticFileOptions
 {
     RequestPath = "/captures",

@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { HardHat, Hand, Glasses, Zap, Footprints, Shield, LucideIconData } from 'lucide-angular';
 import { Subscription, catchError, forkJoin, of } from 'rxjs';
 import { SiteHeaderComponent } from '../../components/site-header/site-header.component';
@@ -63,6 +63,7 @@ const OVERLAY_TTL_MS = 2500;
     ComplianceChartComponent,
     LogTableComponent,
   ],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <main class="min-h-screen bg-transparent">
       <div class="sticky top-0 z-30">

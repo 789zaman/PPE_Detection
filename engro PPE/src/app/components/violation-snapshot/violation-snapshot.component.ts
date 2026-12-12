@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnDestroy, SimpleChanges, inject } from '@angular/core';
+import { Component, Input, OnChanges, OnDestroy, SimpleChanges, inject, ChangeDetectionStrategy } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { LucideAngularModule, ImageOff, ShieldAlert } from 'lucide-angular';
 import { Subscription } from 'rxjs';
@@ -18,6 +18,7 @@ const HUE: Record<string, number> = {
   selector: 'app-violation-snapshot',
   standalone: true,
   imports: [LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div
       class="relative aspect-video w-full overflow-hidden rounded-lg bg-secondary"

@@ -1,4 +1,4 @@
-import { Component, Input, OnDestroy, OnInit } from '@angular/core';
+import { Component, Input, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import { LucideAngularModule, Bell, LogOut, ShieldCheck, Volume2 } from 'lucide-angular';
 import { Subscription } from 'rxjs';
@@ -12,6 +12,7 @@ import { ViolationAlarmService } from '../../services/violation-alarm.service';
   selector: 'app-site-header',
   standalone: true,
   imports: [RouterLink, RouterLinkActive, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <header class="sticky top-0 z-30 border-b border-border bg-card/80 backdrop-blur">
       <div class="mx-auto flex max-w-[1500px] flex-wrap items-center justify-between gap-4 px-6 py-4">

@@ -16,6 +16,12 @@ public sealed class NatsEventService(
     ILogger<NatsEventService> logger) : BackgroundService, INatsPublisher
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    // Only violations (and configuration changes) are durable. Heartbeats are plain NATS
+    // messages: on the durable queue they piled up behind live alerts (hundreds of
+    // thousands in the VAPT replica) and delayed every new violation.
+    private static readonly string[] DurableSubjects = ["ppe.v1.violation.>", "ppe.v1.configuration.>"];
+    private static readonly string[] StatusSubjects = ["ppe.v1.worker.status", "ppe.v1.camera.status"];
     private NatsConnection? _connection;
     private NatsJSContext? _js;
     public bool IsConnected { get; private set; }
@@ -48,24 +54,41 @@ public sealed class NatsEventService(
             {
                 if (_connection is not null)
                     await _connection.DisposeAsync();
-                _connection = new NatsConnection(new NatsOpts { Url = url, Name = "ppe-backend" });
+                // VAPT F-2: the NATS server requires a token; it is never optional.
+                var token = configuration["Nats:Token"];
+                if (string.IsNullOrWhiteSpace(token))
+                    throw new InvalidOperationException("Nats:Token is not configured (NATS_TOKEN).");
+                _connection = new NatsConnection(new NatsOpts
+                {
+                    Url = url,
+                    Name = "ppe-backend",
+                    AuthOpts = new NatsAuthOpts { Token = token }
+                });
                 await _connection.ConnectAsync();
                 _js = new NatsJSContext(_connection);
                 await _js.CreateOrUpdateStreamAsync(new StreamConfig
                 {
                     Name = "PPE",
-                    Subjects = ["ppe.v1.>"]
+                    Subjects = DurableSubjects,
+                    MaxAge = TimeSpan.FromDays(7)
                 }, stoppingToken);
-                var consumer = await _js.CreateOrUpdateConsumerAsync("PPE", new ConsumerConfig
+                // Drop heartbeats that older builds stored durably.
+                foreach (var subject in StatusSubjects)
+                    await _js.PurgeStreamAsync("PPE", new StreamPurgeRequest { Filter = subject }, stoppingToken);
+                // VAPT O-9: the consumer name must be set and equal the durable name,
+                // otherwise JetStream rejects it ("consumer name in subject does not match
+                // durable name") and no detection is ever ingested.
+                var consumer = await _js.CreateOrUpdateConsumerAsync("PPE", new ConsumerConfig("ppe-backend")
                 {
-                    DurableName = "ppe-backend",
-                    FilterSubject = "ppe.v1.>",
+                    FilterSubject = "ppe.v1.violation.>",
                     MaxDeliver = 8
                 }, stoppingToken);
                 IsConnected = true;
                 backoff = 1;
                 logger.LogInformation("nats_connected {Url}", url);
-                await ConsumeAsync(consumer, stoppingToken);
+                await Task.WhenAll(
+                    ConsumeAsync(consumer, stoppingToken),
+                    ConsumeStatusAsync(_connection, stoppingToken));
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -91,6 +114,30 @@ public sealed class NatsEventService(
         IsConnected = false;
         if (_connection is not null)
             await _connection.DisposeAsync();
+    }
+
+    private async Task ConsumeStatusAsync(NatsConnection connection, CancellationToken stoppingToken)
+    {
+        await foreach (var msg in connection.SubscribeAsync<string>("ppe.v1.*.status", cancellationToken: stoppingToken))
+        {
+            var subject = msg.Subject ?? "";
+            try
+            {
+                using var scope = scopes.CreateScope();
+                var ingest = scope.ServiceProvider.GetRequiredService<IViolationIngestion>();
+                if (subject == "ppe.v1.worker.status"
+                    && JsonSerializer.Deserialize<WorkerStatusEvent>(msg.Data ?? "", Json) is { } worker)
+                    await ingest.IngestWorkerStatusAsync(worker, stoppingToken);
+                else if (subject == "ppe.v1.camera.status"
+                    && JsonSerializer.Deserialize<CameraStatusEvent>(msg.Data ?? "", Json) is { } camera)
+                    await ingest.IngestCameraStatusAsync(camera, stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Heartbeats are best effort; the next one replaces a lost one.
+                logger.LogWarning(ex, "nats_status_failed {Subject}", subject);
+            }
+        }
     }
 
     private async Task ConsumeAsync(INatsJSConsumer consumer, CancellationToken stoppingToken)

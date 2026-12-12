@@ -6,6 +6,7 @@ import {
   OnChanges,
   OnDestroy,
   ViewChild,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { Chart, ChartConfiguration, ScriptableContext, TooltipItem, registerables } from 'chart.js';
 import { TrendRow } from '../../lib/safety-data';
@@ -15,6 +16,7 @@ Chart.register(...registerables);
 @Component({
   selector: 'app-trend-chart',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="surface-card animate-rise p-5">
       <div class="mb-4 flex items-baseline justify-between">

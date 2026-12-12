@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { LucideAngularModule, Camera, Plus, RefreshCw } from 'lucide-angular';
 import { SiteHeaderComponent } from '../../components/site-header/site-header.component';
@@ -23,6 +23,7 @@ type CameraRow = {
   selector: 'app-settings-cameras',
   standalone: true,
   imports: [FormsModule, LucideAngularModule, SiteHeaderComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <main class="min-h-screen bg-transparent">
       <app-site-header></app-site-header>

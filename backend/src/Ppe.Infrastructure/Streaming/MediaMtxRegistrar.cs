@@ -18,6 +18,14 @@ public sealed class MediaMtxRegistrar(
             return;
 
         var client = httpFactory.CreateClient("mediamtx");
+        // VAPT F-1: the MediaMTX control API requires the backend's API credential.
+        var apiUser = configuration["MediaMtx:ApiUser"];
+        var apiPassword = configuration["MediaMtx:ApiPassword"];
+        if (!string.IsNullOrWhiteSpace(apiUser) && !string.IsNullOrWhiteSpace(apiPassword))
+        {
+            var basic = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{apiUser}:{apiPassword}"));
+            client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", basic);
+        }
         var path = streamName.Trim('/');
         var payload = new { source = sourceRtsp, sourceOnDemand = true };
         try

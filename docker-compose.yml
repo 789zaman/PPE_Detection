@@ -1,95 +1,123 @@
+# Security notes (VAPT remediation, see evidence/VAPT-FINAL-REPORT.md):
+#  - Secrets have no defaults. `docker compose` refuses to start until they are set
+#    in .env (run scripts/gen-secrets.sh). F-3, F-4, F-5, F-6, F-2.
+#  - PostgreSQL, Redis, NATS, the MediaMTX API and the backend's internal port are
+#    never published to the host. F-2, F-5, F-1.
+#  - Networks are split: datastores and the message bus sit on internal-only networks.
+#  - Every container runs as a non-root user with no-new-privileges. N-4, N-5.
+#  - Published ports bind to BIND_ADDRESS (127.0.0.1 by default); set it to the
+#    host's LAN address only for the services that must be reached from it.
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
 services:
   postgres:
+    <<: *hardening
     image: postgres:16-alpine
+    user: "70:70"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ppe}
       POSTGRES_USER: ${POSTGRES_USER:-ppe}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ppe_dev_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (scripts/gen-secrets.sh)}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ppe} -d ${POSTGRES_DB:-ppe}"]
       interval: 5s
       timeout: 5s
       retries: 12
-    networks: [ppe-network]
-    restart: unless-stopped
+    networks: [ppe-data]
 
   redis:
+    <<: *hardening
     image: redis:7-alpine
-    command: ["redis-server", "--save", "60", "1"]
+    user: "999:1000"
+    command: ["redis-server", "--save", "60", "1", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set (scripts/gen-secrets.sh)}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     volumes:
       - redis_data:/data
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 12
-    networks: [ppe-network]
-    restart: unless-stopped
+    networks: [ppe-data]
 
   nats:
-    image: nats:2.10-alpine
-    command: ["-js", "-m", "8222", "-sd", "/data"]
+    <<: *hardening
+    build:
+      context: ./nats
+    command: ["-js", "-m", "8222", "-sd", "/data", "--auth", "${NATS_TOKEN:?NATS_TOKEN must be set (scripts/gen-secrets.sh)}"]
     volumes:
       - nats_data:/data
-    ports:
-      - "${NATS_PORT:-4222}:4222"
-      - "${NATS_MONITOR_PORT:-8222}:8222"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz"]
       interval: 5s
       timeout: 5s
       retries: 12
-    networks: [ppe-network]
-    restart: unless-stopped
+    networks: [ppe-bus]
 
   mediamtx:
+    <<: *hardening
     image: bluenviron/mediamtx:1.11.3
+    user: "65534:65534"
+    environment:
+      MTX_WEBRTCALLOWORIGIN: ${MEDIAMTX_ALLOW_ORIGIN:-http://localhost:4200}
     volumes:
       - ./mediamtx/mediamtx.yml:/mediamtx.yml:ro
-      - mediamtx_data:/data
     ports:
-      - "${MEDIAMTX_RTSP_PORT:-8554}:8554"
-      - "${MEDIAMTX_WEBRTC_PORT:-8889}:8889"
-      - "${MEDIAMTX_HLS_PORT:-8888}:8888"
-      - "${MEDIAMTX_API_PORT:-9997}:9997"
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9997/v3/config/global/get"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-    networks: [ppe-network]
-    restart: unless-stopped
+      # RTSP: camera / video-ingest publishes here (publisher credential required).
+      - "${BIND_ADDRESS:-127.0.0.1}:${MEDIAMTX_RTSP_PORT:-8554}:8554"
+      # WebRTC/WHEP: dashboard playback (user JWT required).
+      - "${BIND_ADDRESS:-127.0.0.1}:${MEDIAMTX_WEBRTC_PORT:-8889}:8889"
+    # D-DEPLOY-2: the image has no shell or wget, so no in-container healthcheck is
+    # possible; dependents wait for "started" and reconnect on their own.
+    networks: [ppe-edge, ppe-bus]
 
   backend:
+    <<: *hardening
     build:
       context: ./backend
     environment:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
-      ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=${POSTGRES_DB:-ppe};Username=${POSTGRES_USER:-ppe};Password=${POSTGRES_PASSWORD:-ppe_dev_password}
+      ASPNETCORE_URLS: http://+:8080;http://+:8081
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=${POSTGRES_DB:-ppe};Username=${POSTGRES_USER:-ppe};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       Database__Provider: Postgres
       Database__MigrateOnStartup: "true"
-      Jwt__Key: ${JWT_KEY:-dev-only-change-me-please-use-32-chars!}
+      Jwt__Key: ${JWT_KEY:?JWT_KEY must be set (scripts/gen-secrets.sh)}
       Jwt__Issuer: ${JWT_ISSUER:-ppe}
       Jwt__Audience: ${JWT_AUDIENCE:-ppe}
       Cors__Origins: ${CORS_ORIGINS:-http://localhost:4200}
+      Auth__BootstrapRegistration: ${AUTH_BOOTSTRAP_REGISTRATION:-true}
       Nats__Enabled: "true"
       Nats__Url: nats://nats:4222
+      Nats__Token: ${NATS_TOKEN:?NATS_TOKEN must be set}
       MediaMtx__ApiBase: http://mediamtx:9997
       MediaMtx__RtspInternalBase: rtsp://mediamtx:8554
       MediaMtx__WebrtcPublicBase: ${MEDIAMTX_WEBRTC_PUBLIC_BASE:-http://127.0.0.1:8889}
+      MediaMtx__ApiUser: ${MEDIAMTX_API_USER:-ppe-backend}
+      MediaMtx__ApiPassword: ${MEDIAMTX_API_PASSWORD:?MEDIAMTX_API_PASSWORD must be set}
+      MediaMtx__PublishUser: ${MEDIAMTX_PUBLISH_USER:-ppe-publisher}
+      MediaMtx__PublishPassword: ${MEDIAMTX_PUBLISH_PASSWORD:?MEDIAMTX_PUBLISH_PASSWORD must be set}
+      MediaMtx__ReadUser: ${MEDIAMTX_READ_USER:-ppe-ai-worker}
+      MediaMtx__ReadPassword: ${MEDIAMTX_READ_PASSWORD:?MEDIAMTX_READ_PASSWORD must be set}
       Media__Root: /data/media
-      Internal__Token: ${INTERNAL_TOKEN:-dev-internal-token}
+      Internal__Token: ${INTERNAL_TOKEN:?INTERNAL_TOKEN must be set (scripts/gen-secrets.sh)}
+      Internal__Port: "8081"
     volumes:
       - ppe_media:/data/media
     ports:
-      - "${BACKEND_PORT:-5288}:8080"
+      # Public API only. The internal port 8081 is deliberately not published.
+      - "${BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-5288}:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -101,22 +129,23 @@ services:
       timeout: 5s
       retries: 12
       start_period: 25s
-    networks: [ppe-network]
-    restart: unless-stopped
+    networks: [ppe-edge, ppe-data, ppe-bus]
 
   ai-worker:
+    <<: *hardening
     build:
       context: ./ai-worker
-    environment:
+    environment: &worker-env
       AI_MODE: ${AI_MODE:-mock}
       MODEL_NAME: ${MODEL_NAME:-yolov11s}
       MODEL_PATH: ${MODEL_PATH:-}
       MODELS_DIR: /app/models
       NATS_URL: nats://nats:4222
       NATS_ENABLED: "true"
+      NATS_TOKEN: ${NATS_TOKEN:?NATS_TOKEN must be set}
       HEALTH_PORT: "8081"
-      BACKEND_CONFIG_URL: http://backend:8080/internal/ai/configuration
-      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-internal-token}
+      BACKEND_CONFIG_URL: http://backend:8081/internal/ai/configuration
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN must be set}
       MEDIA_ROOT: /data/media
       WORKER_ID: ${AI_WORKER_ID:-ai-worker-01}
       IMGSZ: ${IMGSZ:-960}
@@ -124,17 +153,17 @@ services:
       IOU: ${IOU:-0.45}
       DEVICE: ${DEVICE:-cpu}
       MEDIAMTX_RTSP_BASE: rtsp://mediamtx:8554
+      MEDIAMTX_READ_USER: ${MEDIAMTX_READ_USER:-ppe-ai-worker}
+      MEDIAMTX_READ_PASSWORD: ${MEDIAMTX_READ_PASSWORD:?MEDIAMTX_READ_PASSWORD must be set}
       FRAME_INTERVAL_SECONDS: ${FRAME_INTERVAL_SECONDS:-0.5}
     volumes:
-      - ./ai-worker/models:/app/models
+      - ./ai-worker/models:/app/models:ro
       - ppe_media:/data/media
-    ports:
-      - "${AI_HEALTH_PORT:-8081}:8081"
     depends_on:
       nats:
         condition: service_healthy
       mediamtx:
-        condition: service_healthy
+        condition: service_started
       backend:
         condition: service_healthy
     healthcheck:
@@ -143,61 +172,57 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
-    networks: [ppe-network]
-    restart: unless-stopped
+    networks: [ppe-bus]
 
   ai-worker-gpu:
+    <<: *hardening
     profiles: ["gpu"]
     build:
       context: ./ai-worker
     environment:
+      <<: *worker-env
       AI_MODE: ${AI_MODE:-production}
-      MODEL_NAME: ${MODEL_NAME:-yolov11s}
-      MODELS_DIR: /app/models
-      NATS_URL: nats://nats:4222
-      HEALTH_PORT: "8081"
-      BACKEND_CONFIG_URL: http://backend:8080/internal/ai/configuration
-      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-internal-token}
-      MEDIA_ROOT: /data/media
       DEVICE: "0"
-      MEDIAMTX_RTSP_BASE: rtsp://mediamtx:8554
     volumes:
-      - ./ai-worker/models:/app/models
+      - ./ai-worker/models:/app/models:ro
       - ppe_media:/data/media
     gpus: all
     depends_on:
       nats:
         condition: service_healthy
       mediamtx:
-        condition: service_healthy
+        condition: service_started
       backend:
         condition: service_healthy
-    networks: [ppe-network]
-    restart: unless-stopped
+    networks: [ppe-bus]
 
   frontend:
+    <<: *hardening
     build:
       context: "./engro PPE"
     ports:
-      - "${FRONTEND_PORT:-4200}:80"
+      - "${BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-4200}:8080"
     depends_on:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
       interval: 20s
       timeout: 5s
       retries: 8
-    networks: [ppe-network]
-    restart: unless-stopped
+    networks: [ppe-edge]
 
 volumes:
   postgres_data:
   redis_data:
   nats_data:
-  mediamtx_data:
   ppe_media:
 
 networks:
-  ppe-network:
-    name: ppe-network
+  # Reachable from the host through the published ports above.
+  ppe-edge: {}
+  # No route out of the Docker host; only the listed services can reach these.
+  ppe-data:
+    internal: true
+  ppe-bus:
+    internal: true

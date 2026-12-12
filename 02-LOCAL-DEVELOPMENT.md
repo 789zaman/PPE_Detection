@@ -6,6 +6,14 @@ One-command infrastructure startup and predictable service discovery.
 
 ## Recommended workflow
 
+### Secrets (required)
+
+Compose and the backend refuse to start without secrets. Generate them once:
+
+```bash
+scripts/gen-secrets.sh      # creates/fills .env; Windows: scripts/start.ps1 does it
+```
+
 ### Option A — full Docker stack
 
 ```bash
@@ -19,8 +27,13 @@ docker compose logs -f
 Run infrastructure in Docker:
 
 ```bash
-docker compose up -d postgres redis nats mediamtx
+docker compose -f docker-compose.yml -f docker-compose.dev-ports.yml up -d postgres redis nats
 ```
+
+`docker-compose.dev-ports.yml` publishes PostgreSQL, Redis and NATS on 127.0.0.1 only.
+The base compose file never publishes them. When running the backend with `dotnet run`,
+pass the secrets from `.env` as environment variables (`Jwt__Key`, `Internal__Token`,
+`Nats__Token`, `ConnectionStrings__Postgres`); nothing is read from committed config.
 
 Run locally:
 - Python AI worker
@@ -57,11 +70,13 @@ MediaMTX RTSP  rtsp://localhost:8554/<stream>
 MediaMTX WebRTC http://localhost:8889/<stream>
 MediaMTX API/health according to configured MediaMTX version
 
-PostgreSQL    localhost:5432
-Redis         localhost:6379
-NATS          localhost:4222
-NATS monitor  localhost:8222
+PostgreSQL    localhost:5432   (dev-ports overlay only)
+Redis         localhost:6379   (dev-ports overlay only)
+NATS          localhost:4222   (dev-ports overlay only)
 ```
+
+The MediaMTX API (9997), NATS monitor (8222) and the backend's internal port (8081)
+are never published to the host.
 
 Do not assume a particular MediaMTX WebRTC URL format without checking the selected MediaMTX configuration/version.
 
@@ -74,11 +89,9 @@ Create:
 - named volumes
 - explicit networks
 
-Use one network:
-
-```text
-ppe-network
-```
+Networks are split: `ppe-edge` (published services), `ppe-data` (internal-only:
+PostgreSQL, Redis, backend) and `ppe-bus` (internal-only: NATS, MediaMTX, backend,
+AI worker).
 
 ## Startup ordering
 

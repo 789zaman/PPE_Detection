@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -36,6 +37,21 @@ def _parse_polygon(raw) -> list[tuple[float, float]]:
         elif isinstance(item, dict) and "x" in item and "y" in item:
             parsed.append((float(item["x"]), float(item["y"])))
     return parsed if len(parsed) >= 3 else []
+
+
+def with_rtsp_credentials(url: str, rtsp_base: str, user: str, password: str) -> str:
+    """Add the MediaMTX reader credential to RTSP URLs on our MediaMTX (VAPT F-1).
+
+    URLs that already carry credentials, or point at another host, are left alone.
+    """
+    if not user or not password:
+        return url
+    parsed = urllib.parse.urlsplit(url)
+    base = urllib.parse.urlsplit(rtsp_base)
+    if parsed.scheme not in ("rtsp", "rtsps") or parsed.username or parsed.hostname != base.hostname:
+        return url
+    netloc = f"{urllib.parse.quote(user, safe='')}:{urllib.parse.quote(password, safe='')}@{parsed.netloc}"
+    return urllib.parse.urlunsplit(parsed._replace(netloc=netloc))
 
 
 def parse_cameras(payload: dict, rtsp_base: str) -> list[CameraRuntime]:
@@ -72,7 +88,12 @@ def fallback_camera(settings: Settings) -> CameraRuntime:
     return CameraRuntime(
         code="CAM-LIVE-01",
         stream_name="cam-live-01",
-        rtsp_url=f"{settings.mediamtx_rtsp_base.rstrip('/')}/cam-live-01",
+        rtsp_url=with_rtsp_credentials(
+            f"{settings.mediamtx_rtsp_base.rstrip('/')}/cam-live-01",
+            settings.mediamtx_rtsp_base,
+            settings.mediamtx_read_user,
+            settings.mediamtx_read_password,
+        ),
         polygons=polygons,
     )
 
@@ -85,7 +106,15 @@ def fetch_cameras(settings: Settings) -> list[CameraRuntime]:
     with urllib.request.urlopen(request, timeout=5) as response:
         payload = json.loads(response.read().decode("utf-8"))
     data = payload.get("data", payload)
-    return parse_cameras(data, settings.mediamtx_rtsp_base)
+    cameras = parse_cameras(data, settings.mediamtx_rtsp_base)
+    for camera in cameras:
+        camera.rtsp_url = with_rtsp_credentials(
+            camera.rtsp_url,
+            settings.mediamtx_rtsp_base,
+            settings.mediamtx_read_user,
+            settings.mediamtx_read_password,
+        )
+    return cameras
 
 
 async def run_worker(settings: Settings, state: WorkerState, stop: asyncio.Event) -> None:

@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { LucideAngularModule, CalendarDays, Download, Filter, RotateCcw } from 'lucide-angular';
 import { Subscription } from 'rxjs';
@@ -14,6 +14,7 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
   selector: 'app-history',
   standalone: true,
   imports: [FormsModule, LucideAngularModule, SiteHeaderComponent, ViolationSnapshotComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <main class="min-h-screen bg-transparent">
       <app-site-header></app-site-header>

@@ -7,7 +7,10 @@ import {
   OnInit,
   SimpleChanges,
   ViewChild,
+  inject,
+  ChangeDetectionStrategy
 } from '@angular/core';
+import { AuthService } from '../../core/auth/auth.service';
 import { LucideAngularModule, Radio, VideoOff } from 'lucide-angular';
 import { PrimaryCameraView } from '../../core/api/ppe-api.service';
 import { DetectionOverlay } from '../../core/api/bounding-boxes';
@@ -28,6 +31,7 @@ import { environment } from '../../../environments/environment';
   selector: 'app-camera-stream',
   standalone: true,
   imports: [LucideAngularModule, DetectionOverlayComponent, ZoneOverlayComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="surface-card animate-rise overflow-hidden p-0">
       <div class="flex items-center justify-between border-b border-border px-5 py-3">
@@ -120,6 +124,7 @@ export class CameraStreamComponent implements OnInit, OnChanges, OnDestroy {
   private clock?: ReturnType<typeof setInterval>;
   private attachedKey = '';
   private whep?: WhepPlayer;
+  private readonly auth = inject(AuthService);
 
   get title() {
     if (this.primary?.code) {
@@ -276,6 +281,8 @@ export class CameraStreamComponent implements OnInit, OnChanges, OnDestroy {
       this.whep = new WhepPlayer({
         url: this.playUrl,
         video,
+        // MediaMTX only serves the live feed to logged-in users (VAPT F-1).
+        getAccessToken: () => this.auth.accessToken(),
         onStatus: (status, detail) => {
           if (status === 'live') {
             this.isLive = true;

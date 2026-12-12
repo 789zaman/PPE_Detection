@@ -1,4 +1,4 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { LucideAngularModule, Download, Search } from 'lucide-angular';
 import {
@@ -14,6 +14,7 @@ import { ToastService } from '../../services/toast.service';
   selector: 'app-log-table',
   standalone: true,
   imports: [FormsModule, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="surface-card animate-rise p-0">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">

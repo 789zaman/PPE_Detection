@@ -8,6 +8,8 @@ export type WhepPlayerStatus = 'idle' | 'connecting' | 'live' | 'offline' | 'err
 export type WhepPlayerOptions = {
   url: string;
   video: HTMLVideoElement;
+  /** Returns the user's access token; sent as a Bearer header (MediaMTX requires it). */
+  getAccessToken?: () => string | null;
   /** Called when status changes. */
   onStatus?: (status: WhepPlayerStatus, detail?: string) => void;
   /** Auto-reconnect after failure (default true). */
@@ -168,6 +170,7 @@ export class WhepPlayer {
         headers: {
           'Content-Type': 'application/sdp',
           Accept: 'application/sdp',
+          ...this.authHeader(),
         },
         body: sdp,
       });
@@ -194,6 +197,11 @@ export class WhepPlayer {
       await this.teardownSession(false);
       this.scheduleReconnect();
     }
+  }
+
+  private authHeader(): Record<string, string> {
+    const token = this.opts.getAccessToken?.();
+    return token ? { Authorization: `Bearer ${token}` } : {};
   }
 
   /** Ask the browser to minimize jitter-buffer / playout delay on the video receiver. */
@@ -231,7 +239,7 @@ export class WhepPlayer {
   private async teardownSession(clearVideo = true): Promise<void> {
     if (this.sessionUrl) {
       try {
-        await fetch(this.sessionUrl, { method: 'DELETE' });
+        await fetch(this.sessionUrl, { method: 'DELETE', headers: this.authHeader() });
       } catch {
         /* ignore */
       }

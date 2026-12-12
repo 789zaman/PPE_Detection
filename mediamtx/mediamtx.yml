@@ -1,26 +1,41 @@
 # Global settings
 logLevel: info
+
+# Control API: only reachable on the internal Docker network (port 9997 is not
+# published) and every call is authenticated (see authMethod below). VAPT F-1.
 api: yes
 apiAddress: :9997
 
 rtspAddress: :8554
 webrtcAddress: :8889
-hlsAddress: :8888
+
+# Only RTSP (camera ingest + AI worker) and WebRTC/WHEP (dashboard) are used.
+# Everything else is switched off to reduce the attack surface.
+rtmp: no
+hls: no
+srt: no
 playback: no
+metrics: no
+pprof: no
+
+# VAPT N-6: no wildcard CORS. Overridden from compose with MTX_WEBRTCALLOWORIGIN
+# (set to the dashboard origin, CORS_ORIGINS in .env).
+webrtcAllowOrigin: http://localhost:4200
 
 # Browser playback (WHEP) and AI ingest (RTSP) share the same path name.
 webrtcICEServers2:
   - url: stun:stun.l.google.com:19302
 
-authInternalUsers:
-  - user: any
-    pass:
-    ips: []
-    permissions:
-      - action: publish
-      - action: read
-      - action: playback
-      - action: api
+# VAPT F-1: no anonymous access at all. MediaMTX asks the backend's internal
+# listener for every publish, read and API request:
+#   publish  -> camera/ingest publisher credential (MEDIAMTX_PUBLISH_USER/PASSWORD)
+#   read     -> AI worker RTSP credential (MEDIAMTX_READ_USER/PASSWORD), or a
+#               logged-in dashboard user's JWT over WebRTC
+#   api      -> backend API credential (MEDIAMTX_API_USER/PASSWORD)
+# authHTTPExclude is empty so the API, metrics and pprof are authenticated too.
+authMethod: http
+authHTTPAddress: http://backend:8081/internal/mediamtx/auth
+authHTTPExclude: []
 
 paths:
   cam-live-01:

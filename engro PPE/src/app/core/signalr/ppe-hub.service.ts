@@ -1,6 +1,6 @@
 import { Injectable, OnDestroy, inject } from '@angular/core';
 import { HubConnection, HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
-import { Subject } from 'rxjs';
+import { Subject, firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../auth/auth.service';
 import { ApiNotification } from '../models/ppe.models';
@@ -46,18 +46,17 @@ export class PpeHubService implements OnDestroy {
   }
 
   private async connect() {
-    const hubToken = await new Promise<string>((resolve, reject) => {
-      this.auth.issueHubToken().subscribe({ next: resolve, error: reject });
-    });
-
-    const url = `${environment.apiBaseUrl}/hubs/ppe-compliance?access_token=${encodeURIComponent(hubToken)}`;
+    const url = `${environment.apiBaseUrl}/hubs/ppe-compliance`;
 
     if (this.connection) {
       await this.connection.stop();
     }
 
     this.connection = new HubConnectionBuilder()
-      .withUrl(url)
+      // The hub token lives 5 minutes. SignalR calls this factory on every connect
+      // and reconnect, so a reconnect after a network blip or backend restart gets a
+      // fresh token instead of replaying an expired one (which left alerts dead).
+      .withUrl(url, { accessTokenFactory: () => firstValueFrom(this.auth.issueHubToken()) })
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
       .build();
@@ -86,7 +85,7 @@ export class PpeHubService implements OnDestroy {
     });
 
     this.connection.onreconnected(() => {
-      // Hub token may expire; reconnect path uses withAutomaticReconnect on same URL.
+      // withAutomaticReconnect re-runs accessTokenFactory, so each attempt gets a fresh token.
     });
 
     await this.connection.start();
