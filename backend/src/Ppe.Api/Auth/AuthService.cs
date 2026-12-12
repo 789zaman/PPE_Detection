@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Ppe.Application;
+using Ppe.Api.Security;
 using Ppe.Infrastructure.Persistence;
 
 namespace Ppe.Api.Auth;
@@ -13,6 +14,12 @@ namespace Ppe.Api.Auth;
 public sealed class AuthService(AppDbContext db, IConfiguration configuration)
 {
     private readonly PasswordHasher<string> _hasher = new();
+
+    // VAPT F-9: the first-admin bootstrap is serialized in-process and, on PostgreSQL,
+    // across processes with a transaction-scoped advisory lock, so concurrent /register
+    // calls can never create more than one Super_Admin.
+    private static readonly SemaphoreSlim BootstrapGate = new(1, 1);
+    private const long BootstrapLockKey = 0x5050455F424F4F54; // "PPE_BOOT"
 
     public async Task<object> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
     {
@@ -22,22 +29,38 @@ public sealed class AuthService(AppDbContext db, IConfiguration configuration)
             throw new AppException(400, "Passwords do not match.", "confirmPassword");
         if (request.Password.Length < 8)
             throw new AppException(400, "Password must be at least 8 characters.", "password");
-        if (await db.Users.AnyAsync(cancellationToken))
-            throw new AppException(403, "Registration is only allowed for the first Super Admin.");
+        if (!configuration.GetValue("Auth:BootstrapRegistration", true))
+            throw new AppException(403, "Registration is disabled.");
 
-        var user = new AppUser
+        var email = request.Email.Trim().ToLowerInvariant();
+        await BootstrapGate.WaitAsync(cancellationToken);
+        try
         {
-            Id = Guid.NewGuid(),
-            FullName = request.FullName.Trim(),
-            Email = request.Email.Trim().ToLowerInvariant(),
-            PasswordHash = _hasher.HashPassword(request.Email, request.Password),
-            Role = "Super_Admin",
-            CreatedAt = DateTimeOffset.UtcNow
-        };
-        db.Users.Add(user);
-        var tokens = await IssueAsync(user, cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
-        return AuthBody(user, tokens.Access, tokens.Refresh, tokens.Expires);
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+            if (db.Database.IsNpgsql())
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [BootstrapLockKey], cancellationToken);
+            if (await db.Users.AnyAsync(cancellationToken))
+                throw new AppException(403, "Registration is only allowed for the first Super Admin.");
+
+            var user = new AppUser
+            {
+                Id = Guid.NewGuid(),
+                FullName = request.FullName.Trim(),
+                Email = email,
+                PasswordHash = _hasher.HashPassword(email, request.Password),
+                Role = "Super_Admin",
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            db.Users.Add(user);
+            var tokens = await IssueAsync(user, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+            return AuthBody(user, tokens.Access, tokens.Refresh, tokens.Expires);
+        }
+        finally
+        {
+            BootstrapGate.Release();
+        }
     }
 
     public async Task<object> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
@@ -58,7 +81,7 @@ public sealed class AuthService(AppDbContext db, IConfiguration configuration)
         if (string.IsNullOrWhiteSpace(refreshToken))
             throw new AppException(401, "No refresh token available.");
         var row = await db.RefreshTokens.Include(x => x.User)
-            .FirstOrDefaultAsync(x => x.Token == refreshToken && x.RevokedAt == null, cancellationToken)
+            .FirstOrDefaultAsync(x => x.Token == HashRefreshToken(refreshToken) && x.RevokedAt == null, cancellationToken)
             ?? throw new AppException(401, "Session expired. Please sign in again.");
         if (row.ExpiresAt < DateTimeOffset.UtcNow || row.User is null)
             throw new AppException(401, "Session expired. Please sign in again.");
@@ -111,7 +134,7 @@ public sealed class AuthService(AppDbContext db, IConfiguration configuration)
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,
-            Token = refresh,
+            Token = HashRefreshToken(refresh), // VAPT F-12: only the hash is stored
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
             CreatedAt = DateTimeOffset.UtcNow
         });
@@ -119,9 +142,15 @@ public sealed class AuthService(AppDbContext db, IConfiguration configuration)
         return (access, refresh, expires);
     }
 
+    /// <summary>SHA-256 of the 256-bit random refresh token; the plaintext is only ever sent to the client.</summary>
+    public static string HashRefreshToken(string refreshToken) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(refreshToken)));
+
     private string CreateJwt(AppUser user, TimeSpan lifetime)
     {
-        var key = configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is required.");
+        var key = configuration["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(key) || key.Length < SecretPolicy.MinLength)
+            throw new InvalidOperationException("Jwt:Key is not configured.");
         var creds = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)), SecurityAlgorithms.HmacSha256);
         var token = new JwtSecurityToken(
             issuer: configuration["Jwt:Issuer"] ?? "ppe",

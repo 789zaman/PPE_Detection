@@ -5,7 +5,10 @@ import {
   OnDestroy,
   OnInit,
   ViewChild,
+  inject,
+  ChangeDetectionStrategy
 } from '@angular/core';
+import { AuthService } from '../../core/auth/auth.service';
 import { FormsModule } from '@angular/forms';
 import {
   LucideAngularModule,
@@ -42,6 +45,7 @@ type CameraOption = { id: string; code: string; name: string; isPrimary: boolean
   selector: 'app-zone-editor',
   standalone: true,
   imports: [FormsModule, LucideAngularModule, SiteHeaderComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <main class="min-h-screen bg-transparent">
       <app-site-header></app-site-header>
@@ -278,6 +282,7 @@ export class ZoneEditorComponent implements OnInit, AfterViewInit, OnDestroy {
   private videoUrl: string | null = null;
   private whepUrl: string | null = null;
   private whep: WhepPlayer | null = null;
+  private readonly auth = inject(AuthService);
   private loadGen = 0;
   private pendingPersist: 'save' | 'delete' | null = null;
 
@@ -795,6 +800,7 @@ export class ZoneEditorComponent implements OnInit, AfterViewInit, OnDestroy {
       this.whep = new WhepPlayer({
         url: this.whepUrl,
         video,
+        getAccessToken: () => this.auth.accessToken(),
         onStatus: (status) => {
           if (status === 'live') {
             this.hasMedia = true;

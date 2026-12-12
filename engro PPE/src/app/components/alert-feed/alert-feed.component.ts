@@ -1,4 +1,4 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { LucideAngularModule, Bell } from 'lucide-angular';
 import {
   LogRow,
@@ -19,6 +19,7 @@ import {
   selector: 'app-alert-feed',
   standalone: true,
   imports: [LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="surface-card animate-rise flex h-full flex-col p-0">
       <div class="flex items-center justify-between border-b border-border px-5 py-3">

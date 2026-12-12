@@ -9,3 +9,10 @@ ai-worker/.venv/
 data/
 *.pt
 !ai-worker/models/**/weights/.gitkeep
+
+# VAPT material: confidential, never commit
+evidence/
+PPE-Detection-VAPT-Handover*/
+PPE-Detection-VAPT-Handover*.zip
+VAPT-REMEDIATION.md
+.env.bak.*

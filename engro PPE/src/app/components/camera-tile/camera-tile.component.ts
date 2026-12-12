@@ -1,4 +1,4 @@
-import { Component, Input, OnDestroy, OnInit } from '@angular/core';
+import { Component, Input, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { LucideAngularModule, Wifi, WifiOff } from 'lucide-angular';
 
 export type CameraInfo = {
@@ -15,6 +15,7 @@ export type CameraInfo = {
   selector: 'app-camera-tile',
   standalone: true,
   imports: [LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="surface-card animate-rise overflow-hidden p-0" [style.animationDelay.ms]="delay">
       <div class="flex items-center justify-between border-b border-border px-3 py-2">

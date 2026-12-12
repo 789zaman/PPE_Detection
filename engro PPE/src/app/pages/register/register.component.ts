@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { LucideAngularModule, Lock, Mail, User } from 'lucide-angular';
@@ -10,6 +10,7 @@ import { ToastService } from '../../services/toast.service';
   selector: 'app-register',
   standalone: true,
   imports: [FormsModule, RouterLink, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <main class="flex min-h-screen items-center justify-center px-4 py-10">
       <div class="surface-card animate-rise w-full max-w-md p-8">

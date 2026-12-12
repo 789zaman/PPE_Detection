@@ -1,13 +1,17 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Ppe.Api.Middleware;
+using Ppe.Api.Security;
 using Ppe.Application;
 using Ppe.Infrastructure.Services;
 
 namespace Ppe.Api.Controllers;
 
+// Machine-to-machine only: no user JWT, authenticated by the internal token and
+// reachable only on the internal listener port (see InternalPortMiddleware).
 [ApiController]
 [AllowAnonymous]
+[ApiExplorerSettings(IgnoreApi = true)]
 [Route("internal/ai")]
 public sealed class InternalAiController(
     IConfiguration configuration,
@@ -51,8 +55,7 @@ public sealed class InternalAiController(
     private bool Authorized()
     {
         var expected = configuration["Internal:Token"];
-        if (string.IsNullOrWhiteSpace(expected))
-            return false;
-        return Request.Headers.TryGetValue("X-Internal-Token", out var token) && token == expected;
+        return Request.Headers.TryGetValue("X-Internal-Token", out var token)
+            && SecretPolicy.FixedTimeEquals(token.ToString(), expected);
     }
 }

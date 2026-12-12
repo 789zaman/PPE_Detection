@@ -4,13 +4,16 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Ppe.Api.Middleware;
+using Ppe.Api.Security;
 using Ppe.Infrastructure.Persistence;
 using Ppe.Infrastructure.Services;
 
 namespace Ppe.Api.Controllers;
 
+// VAPT F-10 / F-11: reads need a known role (View); every write and the bulk export
+// carry an explicit, stricter policy.
 [ApiController]
-[Authorize]
+[Authorize(Policy = Policies.View)]
 [Route("api/v1/ppe")]
 public sealed class PpeController(
     CameraService cameras,
@@ -57,17 +60,17 @@ public sealed class PpeController(
         Ok(Envelope.Ok(await cameras.ListZonesAsync(cancellationToken)));
 
     [HttpPost("cameras/zones")]
-    [Authorize(Policy = "Manage")]
+    [Authorize(Policy = Policies.Manage)]
     public async Task<IActionResult> UpsertPlantZone([FromBody] ZoneUpsert request, CancellationToken cancellationToken) =>
         Ok(Envelope.Ok(await cameras.UpsertZoneAsync(request, cancellationToken)));
 
     [HttpPost("cameras")]
-    [Authorize(Policy = "Manage")]
+    [Authorize(Policy = Policies.Manage)]
     public async Task<IActionResult> UpsertCamera([FromBody] CameraUpsert request, CancellationToken cancellationToken) =>
         Ok(Envelope.Ok(await cameras.UpsertAsync(request, ActorId(), cancellationToken)));
 
     [HttpDelete("cameras/{id:guid}")]
-    [Authorize(Policy = "SuperAdmin")]
+    [Authorize(Policy = Policies.SuperAdmin)]
     public async Task<IActionResult> DeleteCamera(Guid id, CancellationToken cancellationToken)
     {
         await cameras.DeleteAsync(id, cancellationToken);
@@ -75,7 +78,7 @@ public sealed class PpeController(
     }
 
     [HttpPost("cameras/{id:guid}/primary")]
-    [Authorize(Policy = "Manage")]
+    [Authorize(Policy = Policies.Manage)]
     public async Task<IActionResult> Primary(Guid id, CancellationToken cancellationToken)
     {
         await cameras.SetPrimaryAsync(id, cancellationToken);
@@ -90,7 +93,7 @@ public sealed class PpeController(
     }
 
     [HttpPut("cameras/{code}/zones")]
-    [Authorize(Policy = "Manage")]
+    [Authorize(Policy = Policies.Manage)]
     public async Task<IActionResult> SaveRoi(string code, [FromBody] JsonElement body, CancellationToken cancellationToken)
     {
         var request = ParseZones(body);
@@ -130,21 +133,22 @@ public sealed class PpeController(
     }
 
     [HttpPost("violations/{id:guid}/accept")]
-    [Authorize(Policy = "Review")]
+    [Authorize(Policy = Policies.Review)]
     public async Task<IActionResult> Accept(Guid id, CancellationToken cancellationToken) =>
         Ok(Envelope.Ok(await violations.ReviewAsync(id, "ACCEPTED", null, UserGuid(), cancellationToken)));
 
     [HttpPost("violations/{id:guid}/reject")]
-    [Authorize(Policy = "Review")]
+    [Authorize(Policy = Policies.Review)]
     public async Task<IActionResult> Reject(Guid id, [FromBody] ReviewBody? body, CancellationToken cancellationToken = default) =>
         Ok(Envelope.Ok(await violations.ReviewAsync(id, "REJECTED", body?.Reason, UserGuid(), cancellationToken)));
 
     [HttpPost("violations/{id:guid}/resolve")]
-    [Authorize(Policy = "Review")]
+    [Authorize(Policy = Policies.Review)]
     public async Task<IActionResult> Resolve(Guid id, CancellationToken cancellationToken) =>
         Ok(Envelope.Ok(await violations.ReviewAsync(id, "RESOLVED", null, UserGuid(), cancellationToken)));
 
     [HttpGet("violations/export")]
+    [Authorize(Policy = Policies.Review)]
     public async Task<IActionResult> Export(
         [FromQuery] DateTime? dateFrom,
         [FromQuery] DateTime? dateTo,
@@ -168,6 +172,7 @@ public sealed class PpeController(
         Ok(Envelope.Ok(new { count = await notifications.UnreadAsync(cancellationToken) }));
 
     [HttpPost("notifications/{id:guid}/read")]
+    [Authorize(Policy = Policies.Review)]
     public async Task<IActionResult> Read(Guid id, CancellationToken cancellationToken)
     {
         await notifications.MarkReadAsync(id, cancellationToken);
@@ -175,6 +180,7 @@ public sealed class PpeController(
     }
 
     [HttpPost("notifications/{id:guid}/acknowledge")]
+    [Authorize(Policy = Policies.Review)]
     public async Task<IActionResult> Ack(Guid id, CancellationToken cancellationToken)
     {
         await notifications.SetStatusAsync(id, "acknowledged", cancellationToken);
@@ -182,6 +188,7 @@ public sealed class PpeController(
     }
 
     [HttpPost("notifications/{id:guid}/resolve")]
+    [Authorize(Policy = Policies.Review)]
     public async Task<IActionResult> ResolveNote(Guid id, CancellationToken cancellationToken)
     {
         await notifications.SetStatusAsync(id, "resolved", cancellationToken);
@@ -189,6 +196,7 @@ public sealed class PpeController(
     }
 
     [HttpPost("notifications/read-all")]
+    [Authorize(Policy = Policies.Review)]
     public async Task<IActionResult> ReadAll(CancellationToken cancellationToken)
     {
         await notifications.MarkAllReadAsync(cancellationToken);
@@ -203,7 +211,7 @@ public sealed class PpeController(
     }
 
     [HttpPost("captures")]
-    [Authorize(Policy = "Manage")]
+    [Authorize(Policy = Policies.Manage)]
     [RequestSizeLimit(8_000_000)]
     public async Task<IActionResult> Upload(CancellationToken cancellationToken)
     {
@@ -223,7 +231,7 @@ public sealed class PpeController(
     }
 
     [HttpGet("configuration")]
-    [Authorize(Policy = "Manage")]
+    [Authorize(Policy = Policies.Manage)]
     public IActionResult GetConfig() => Ok(Envelope.Ok(new
     {
         environment = environment.EnvironmentName,
@@ -236,7 +244,7 @@ public sealed class PpeController(
     }));
 
     [HttpPut("configuration")]
-    [Authorize(Policy = "Manage")]
+    [Authorize(Policy = Policies.Manage)]
     public IActionResult PutConfig() => Ok(Envelope.Ok(true, "PPE rules are configuration-driven in the AI worker. Zone polygons are saved per camera."));
 
     private string ActorId() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown";

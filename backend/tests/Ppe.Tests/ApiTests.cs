@@ -139,7 +139,7 @@ public sealed class ApiTests : IDisposable
         };
 
         var ingest = _factory.CreateClient();
-        ingest.DefaultRequestHeaders.Add("X-Internal-Token", "test-internal");
+        ingest.DefaultRequestHeaders.Add("X-Internal-Token", ApiFactory.InternalToken);
         var created = await ingest.PostAsJsonAsync("/internal/ai/events/violation", evt);
         created.EnsureSuccessStatusCode();
         var duplicate = await ingest.PostAsJsonAsync("/internal/ai/events/violation", evt);

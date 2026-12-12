@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { LucideAngularModule, Trash2 } from 'lucide-angular';
 import { Subscription } from 'rxjs';
 import { SiteHeaderComponent } from '../../components/site-header/site-header.component';
@@ -12,6 +12,7 @@ import { ToastService } from '../../services/toast.service';
   selector: 'app-cameras',
   standalone: true,
   imports: [SiteHeaderComponent, CameraTileComponent, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <main class="min-h-screen bg-transparent">
       <app-site-header></app-site-header>
